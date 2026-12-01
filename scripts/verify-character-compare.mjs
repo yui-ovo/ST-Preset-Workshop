@@ -334,6 +334,21 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   await editor.locator('textarea').fill('下卡的独立草稿'); await editor.locator('[data-wb-editor-save]').click();
   await choose(top); await action(dlg,'从酒馆选择').click(); await search.fill('绑定测试');
   await action(dlg,'绑定测试').click();
+  await page.evaluate(oldText => {
+    const ctx = SillyTavern.getContext();
+    ctx.characterId = ctx.characters.findIndex(c => c.avatar === '绑定.png');
+    ctx.chat = [{mes:oldText,swipe_id:0,swipes:[oldText,'另一开场'],extra:{}}];
+    const bubble = document.createElement('div'); bubble.id='cc-fixture-opening'; bubble.textContent=oldText;
+    document.querySelector('#chat').append(bubble);
+    ctx.updateMessageBlock = (id,message) => { if (id === 0) bubble.textContent=message.mes; };
+    ctx.saveChat = async () => { window.savedOpening=structuredClone(ctx.chat[0]); };
+  },old.first_mes);
+  await action(top,'编辑开场白 1').click();
+  await editor.locator('textarea').fill(old.first_mes+'嗯');
+  await editor.locator('[data-wb-editor-save]').click();
+  await action(top,'保存').click();
+  await page.waitForFunction(expected => document.querySelector('#cc-fixture-opening').textContent === expected,old.first_mes+'嗯');
+  assert.deepEqual(await page.evaluate(()=>savedOpening.swipes),[old.first_mes+'嗯','另一开场']);
   await action(top,'编辑人设').click();
   await editor.getByLabel('角色描述',{exact:true}).fill('酒馆人设更新');
   await editor.locator('[data-wb-editor-save]').click();

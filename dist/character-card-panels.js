@@ -1,10 +1,10 @@
-import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.68';
-import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.68';
-import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.68';
+import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.69';
+import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.69';
+import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.69';
 import { confirmWorkshopClose } from './workshop-editing.js?v=2.98.49';
 import { runtimeResource } from './runtime-resources.js';
 
-import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.68';
+import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.69';
 
 const names = ['A 旧卡', 'B 新卡'];
 const fresh = () => ({ card: null, saved: null, avatar: '', key: '', png: null, undo: [], selected: new Set(), multi: false, expanded: -1, search: false, query: '', notice: '' });

@@ -74,6 +74,42 @@ await assert.rejects(saveInstalled(host,ctx,record.avatar,baseline,changeCard(ba
 assert.equal(writes,1);
 console.log('Card editing, lossless metadata round trip, independent transfers and guarded installed saves passed.');
 
+// Saving a card may update only its active, untouched opening, never a conversation in progress.
+for (const scenario of ['main','alternate','manual','history','group','other','switched','failure']) {
+  const greeting = '你好，{{user}}';
+  const character = {avatar:'opening.png',data:{...raw,first_mes:greeting}};
+  const card = readCard(structuredClone(character));
+  const message = {mes:'你好，小雨',swipes:[greeting,'备用开场'],swipe_id:0};
+  let renders=0, saves=0;
+  const context = {characters:[character],characterId:0,chat:[message],getRequestHeaders:()=>({}),
+    substituteParams:text=>text.replaceAll('{{user}}','小雨'), updateMessageBlock:()=>{renders++;},
+    saveChat:async()=>{saves++; return scenario !== 'failure';}};
+  if (scenario === 'alternate') {message.swipe_id=1; message.mes='备用开场';}
+  if (scenario === 'manual') message.mes='聊天里手改的文字';
+  if (scenario === 'history') context.chat.push({is_user:true,mes:'回复'});
+  if (scenario === 'group') context.groupId='group';
+  if (scenario === 'other') context.characterId=1;
+  const win = {document:{getElementById:()=>null}, fetch:async url=>{
+    if (url.endsWith('/get')) return {ok:true,json:async()=>structuredClone(character)};
+    if (scenario === 'switched') context.chat=[{...message}];
+    return {ok:true};
+  }};
+  const before = structuredClone(message);
+  const job = saveInstalled(win,context,character.avatar,card,changeCard(card,{first_mes:greeting+'嗯'}));
+  if (scenario === 'failure') {
+    await assert.rejects(job,/角色卡已保存/);
+    assert.deepEqual(message,before);
+  } else {
+    await job;
+    if (scenario === 'main' || scenario === 'alternate') {
+      assert.equal(message.mes,scenario === 'main' ? '你好，小雨嗯' : '备用开场');
+      assert.deepEqual(message.swipes,[greeting+'嗯','备用开场']);
+      assert.equal(renders,scenario === 'main' ? 1 : 0);
+      assert.equal(saves,1);
+    } else { assert.deepEqual(message,before); assert.equal(saves,0); assert.equal(renders,0); }
+  }
+}
+
 const linked = { avatar:'绑定.png', data:{ ...raw, extensions:{world:'主世界书'}, character_book:{ name:'旧副本',
   entries:[{id:7,content:'旧副本里的正文',extensions:{custom:true}}] } } };
 let world = { title:'保留', entries:{ 7:{uid:7,comment:'地点',content:'酒馆正在使用的正文',key:['地点'],

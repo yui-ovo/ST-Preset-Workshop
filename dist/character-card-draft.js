@@ -1,5 +1,5 @@
-import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.68';
-import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.68';
+import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.69';
+import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.69';
 
 export const dataOf = card => card.raw.data ?? card.raw;
 function rawWithFields(card, fields) {
@@ -123,7 +123,59 @@ export async function openInstalled(context, card) {
   return { card, source };
 }
 
+// The card editor and chat bubble have separate copies of the first greeting.
+function currentOpening(ctx, avatar) {
+  if (ctx.groupId != null && ctx.groupId !== '' && ctx.groupId !== false) return;
+  if (ctx.characters?.[ctx.characterId]?.avatar !== avatar || ctx.chat?.length !== 1 || ctx.chatMetadata?.tainted) return;
+  const message = ctx.chat[0];
+  if (message && !message.is_user && !message.is_system) return message;
+}
+
+async function syncOpening(win, context, avatar, opening, before, after) {
+  if (!opening || !before || !after || !context.updateMessageBlock || !context.saveChat) return;
+  let format = text => text;
+  if (win.location?.origin) {
+    try {
+      const engine = await import(new URL('/scripts/extensions/regex/engine.js',win.location.origin).href);
+      format = text => engine.getRegexedString(text, engine.regex_placement.AI_OUTPUT);
+    } catch { /* Hosts without the native regex engine store plain greetings. */ }
+  }
+  context = win.SillyTavern?.getContext?.() || context;
+  if (currentOpening(context,avatar) !== opening || win.document.querySelector?.('#chat [mesid="0"] .edit_textarea')) return;
+  const previous = format(before), next = format(after);
+  function replacement(value) {
+    if (value === previous) return next;
+    if (previous.includes('{{') && context.substituteParams && value === context.substituteParams(previous)) {
+      return context.substituteParams(next);
+    }
+  }
+  const active = (opening.swipe_id ?? 0) === 0;
+  const text = active ? replacement(opening.mes) : undefined;
+  if (active && text === undefined) return; // Preserve a manually edited chat message.
+  const swipes = opening.swipes;
+  const swipe = Array.isArray(swipes) ? replacement(swipes[0]) : undefined;
+  if (text === undefined && swipe === undefined) return;
+  const oldText = opening.mes, oldSwipe = swipes?.[0], oldDisplay = opening.extra?.display_text;
+  const display = active && typeof oldDisplay === 'string' ? replacement(oldDisplay) : undefined;
+  if (text !== undefined) opening.mes = text;
+  if (display !== undefined) opening.extra.display_text = display;
+  if (swipe !== undefined) swipes[0] = swipe;
+  let renderedText = text;
+  try {
+    if (active) context.updateMessageBlock(0,opening);
+    renderedText = opening.mes;
+    if (await context.saveChat() === false) throw Error();
+  } catch {
+    if (text !== undefined && opening.mes === renderedText) opening.mes = oldText;
+    if (display !== undefined && opening.extra.display_text === display) opening.extra.display_text = oldDisplay;
+    if (swipe !== undefined && swipes[0] === swipe) swipes[0] = oldSwipe;
+    if (active && currentOpening(win.SillyTavern?.getContext?.() || context,avatar) === opening) context.updateMessageBlock(0,opening);
+    throw Error('角色卡已保存，聊天开场白同步失败，请重试保存。');
+  }
+}
+
 export async function saveInstalled(win, context, avatar, baseline, next, source) {
+  const opening = currentOpening(win.SillyTavern?.getContext?.() || context, avatar);
   const api = async (path, payload) => {
     const res = await win.fetch('/api/characters/' + path, {
       method: 'POST', headers: context.getRequestHeaders(), body: JSON.stringify(payload),
@@ -212,6 +264,7 @@ export async function saveInstalled(win, context, avatar, baseline, next, source
     }
     catch { /* The world has already been saved. */ }
   }
+  if ('first_mes' in delta) await syncOpening(win,context,avatar,opening,original.first_mes,delta.first_mes);
   return syncBook;
 }
 
