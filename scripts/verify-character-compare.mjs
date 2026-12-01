@@ -337,11 +337,16 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   await page.evaluate(oldText => {
     const ctx = SillyTavern.getContext();
     ctx.characterId = ctx.characters.findIndex(c => c.avatar === '绑定.png');
-    ctx.chat = [{mes:oldText,swipe_id:0,swipes:[oldText,'另一开场'],extra:{}}];
+    ctx.chat = [{mes:oldText,swipe_id:0,swipes:[oldText,'另一开场'],extra:{display_text:'旧的显示缓存'}}];
     const bubble = document.createElement('div'); bubble.id='cc-fixture-opening'; bubble.textContent=oldText;
     document.querySelector('#chat').append(bubble);
-    ctx.updateMessageBlock = (id,message) => { if (id === 0) bubble.textContent=message.mes; };
+    // Model a mobile surface that only rebuilds visible bubbles from the persisted chat.
+    delete ctx.updateMessageBlock;
     ctx.saveChat = async () => { window.savedOpening=structuredClone(ctx.chat[0]); };
+    ctx.reloadCurrentChat = async () => {
+      ctx.chat = [structuredClone(window.savedOpening)];
+      bubble.textContent = ctx.chat[0].extra.display_text ?? ctx.chat[0].mes;
+    };
   },old.first_mes);
   await action(top,'编辑开场白 1').click();
   await editor.locator('textarea').fill(old.first_mes+'嗯');
