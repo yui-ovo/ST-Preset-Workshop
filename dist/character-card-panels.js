@@ -1,10 +1,10 @@
-import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.67';
-import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, localCards, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.67';
-import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.67';
+import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.68';
+import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.68';
+import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.68';
 import { confirmWorkshopClose } from './workshop-editing.js?v=2.98.49';
 import { runtimeResource } from './runtime-resources.js';
 
-import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.67';
+import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.68';
 
 const names = ['A 旧卡', 'B 新卡'];
 const fresh = () => ({ card: null, saved: null, avatar: '', key: '', png: null, undo: [], selected: new Set(), multi: false, expanded: -1, search: false, query: '', notice: '' });
@@ -100,9 +100,8 @@ export function openCharacterCompare(opener, entryUI) {
   }
   async function save(i) {
     const s = states[i];
-    let bookSynced = false;
-    if (s.avatar) bookSynced = await saveInstalled(win, ctx, s.avatar, s.saved, s.card, s.source);
-    else await localCards(win, 'put', s.key, { raw: s.card.raw, png: s.png }, s.saved.raw);
+    if (!s.avatar) return download(i);
+    const bookSynced = await saveInstalled(win, ctx, s.avatar, s.saved, s.card, s.source);
     if (bookSynced) {
       const peer = states[1-i];
       if (peer.avatar && peer.card.binding === s.card.binding) {
@@ -119,15 +118,16 @@ export function openCharacterCompare(opener, entryUI) {
       try { await win.__PMM_WORLDBOOK_STITCH_TEST3__?.refreshSnapshotBook(s.card.binding,s.source.world,true); }
       catch (error) { console.warn('世界书已保存，刷新世界书面板失败',error); }
     }
-    s.saved = s.card; s.notice = s.avatar ? (bookSynced ? '已保存角色卡，同步世界书「' + s.card.binding + '」' : '已保存到酒馆角色卡') : '已保存在本机，可从卡名菜单重新打开';
+    s.saved = s.card; s.notice = bookSynced ? '已保存角色卡，同步世界书「' + s.card.binding + '」' : '已保存到酒馆角色卡';
     draw();
   }
   async function download(i) {
-    const s = states[i], blob = await exportBlob(s.card, s.png);
+    const s = states[i], card = s.card, blob = await exportBlob(card, s.png);
     const url = win.URL.createObjectURL(blob), link = node('a');
-    link.href = url; link.download = [s.card.name, s.card.version].filter(Boolean).join(' ') + (s.png ? '.png' : '.json');
+    link.href = url; link.download = [card.name, card.version].filter(Boolean).join(' ') + (s.png ? '.png' : '.json');
     host.append(link); link.click(); link.remove();
     win.setTimeout(() => win.URL.revokeObjectURL(url), 30000);
+    if (!s.avatar) { s.saved = card; s.notice = '已发起角色卡文件下载'; }
   }
   function filePick(el, label, accept, read) {
     const input = node('input'); input.type = 'file'; input.accept = accept; input.hidden = true;
@@ -149,13 +149,6 @@ export function openCharacterCompare(opener, entryUI) {
     filePick(dlg,'导入角色卡文件','.png,.json', file => replace(async () => ({
       card:await readCardFile(file), png: /\.png$/i.test(file.name) || file.type === 'image/png' ? file : null,
     })));
-    function select(label, options, action) {
-      if (!options.length) return;
-      const sel = node('select'); sel.setAttribute('aria-label', label);
-      sel.append(new win.Option(label,''));
-      for (const [key, title] of options) sel.append(new win.Option(title,key));
-      sel.onchange = () => { if (sel.value) action(sel.value); }; dlg.append(sel);
-    }
     function pickInstalled(avatar) { replace(async () => {
       let record = ctx.characters.find(c => c?.avatar === avatar);
       if (!record?.data || record.shallow) {
@@ -196,12 +189,6 @@ export function openCharacterCompare(opener, entryUI) {
       picker.append(input,list); tavern.replaceWith(picker); render(); input.focus();
     });
     dlg.append(tavern);
-    localCards(win,'list').then(keys => {
-      if (dlg.open) select('打开本机保存的卡',keys.map(k => [k,k.split('｜').slice(0,-1).filter(Boolean).join(' · ')]),key => replace(async () => {
-        const value = await localCards(win,'get',key);
-        return { card:readCard(value.raw), png:value.png, key };
-      }));
-    }).catch(() => { if (dlg.open) dlg.append(node('small','本机保存空间暂不可用')); });
   }
   function editor(i,entry,index,field) {
     const s = states[i], start = s.card;

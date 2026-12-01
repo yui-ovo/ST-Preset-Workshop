@@ -249,7 +249,7 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   assert.equal(await bottom.locator('.cc-work-row').count(),4);
   await action(top,'搜索').click();
   await action(top,'保存').click();
-  await top.getByRole('status').filter({hasText:'保存在本机'}).waitFor();
+  await top.getByRole('status').filter({hasText:'已发起角色卡文件下载'}).waitFor();
   await action(bottom,'多选').click();
   await bottom.locator('input[type=checkbox]').first().check();
   const grip = await bottom.locator('.cc-grip').first().boundingBox(), row = await top.locator('.cc-work-row').last().boundingBox();
@@ -272,7 +272,7 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   await top.locator('[data-cc-field="order"]').fill('73');
   await top.locator('[data-cc-action="toggle"]').first().click();
   await action(top,'保存').click();
-  await top.getByRole('status').filter({hasText:'保存在本机'}).waitFor();
+  await top.getByRole('status').filter({hasText:'已发起角色卡文件下载'}).waitFor();
   await action(top,'人设').click();
   const download = page.waitForEvent('download');
   await action(top,'导出').click();
@@ -288,8 +288,11 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   await workshop.waitFor({state:'detached'});
   await reopenWorkshop(); await entry.click();
   await choose(top);
-  const saved = dlg.getByRole('combobox',{name:'打开本机保存的卡'});
-  await saved.selectOption({index:1});
+  assert.equal(await dlg.getByRole('combobox',{name:'打开本机保存的卡'}).count(),0);
+  const importDownload = async file => dlg.locator('input[type=file]').setInputFiles({
+    name:file.suggestedFilename(), mimeType:'application/json', buffer:await readFile(await file.path()),
+  });
+  await importDownload(downloaded);
   await action(top,'编辑人设').click();
   assert.equal(await editor.getByLabel('角色描述',{exact:true}).inputValue(),'我来自木星。');
   await editor.getByLabel('角色描述',{exact:true}).fill('尚未保存');
@@ -298,10 +301,11 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   await page.getByRole('button',{name:'继续编辑'}).click();
   assert.match(await top.locator('.cc-title').innerText(), /余嘉乐/);
   await action(bottom,'关闭预设工坊').click();
+  const savedDownload = page.waitForEvent('download');
   await action(page,'保存并关闭').click();
   await workshop.waitFor({state:'detached'});
   await reopenWorkshop(); await entry.click(); await choose(top);
-  await saved.selectOption({index:1});
+  await importDownload(await savedDownload);
   await action(top,'编辑人设').click();
   assert.equal(await editor.getByLabel('角色描述',{exact:true}).inputValue(),'尚未保存');
   await editor.locator('[data-wb-editor-cancel]').click();

@@ -1,5 +1,5 @@
-import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.67';
-import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.67';
+import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.68';
+import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.68';
 
 export const dataOf = card => card.raw.data ?? card.raw;
 function rawWithFields(card, fields) {
@@ -97,33 +97,6 @@ export function attachBook(card, world, name) {
     enabled: e.enabled ?? !e.disable, insertion_order: e.insertion_order ?? e.order ?? 100,
   }));
   return changeCard(card, { character_book: { ...world, name: world.name || name, entries } });
-}
-
-export async function localCards(win, operation, key, value, baseline) {
-  const db = await new Promise((resolve, reject) => {
-    const req = win.indexedDB.open('pmm-character-workshop', 1);
-    req.onupgradeneeded = () => req.result.createObjectStore('cards');
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  try {
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction('cards', operation === 'put' ? 'readwrite' : 'readonly');
-      const store = tx.objectStore('cards');
-      const req = operation === 'list' ? store.getAllKeys() : store.get(key);
-      if (operation === 'put') req.onsuccess = () => {
-        if (req.result && JSON.stringify(req.result.raw) !== JSON.stringify(baseline)
-            && JSON.stringify(req.result.raw) !== JSON.stringify(value.raw)) {
-          reject(Error('本机保存的同一张卡已发生变化。可先导出当前草稿，再打开最新版本。'));
-          tx.abort();
-          return;
-        }
-        store.put(value, key);
-      };
-      tx.oncomplete = () => resolve(req.result);
-      tx.onabort = tx.onerror = () => reject(tx.error || Error('本地角色卡读取或保存失败'));
-    });
-  } finally { db.close(); }
 }
 
 export function installedRaw(record) {
