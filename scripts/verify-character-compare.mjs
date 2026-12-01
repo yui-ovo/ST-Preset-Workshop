@@ -393,7 +393,30 @@ export async function verifyCharacterCompare(page, reopenWorkshop) {
   assert.equal(await page.evaluate(()=>fixtureBooks.Source.entries[0].content),'下方未保存的正文');
   assert.equal(installed.data.character_book.entries[0].content,'下方未保存的正文');
   assert.equal(installed.data.description,'酒馆人设更新');
-  await entry.click();
+  await page.evaluate(() => {
+    const ctx=SillyTavern.getContext();
+    ctx.characterId=undefined; ctx.chat=[];
+    ctx.eventTypes.CHAT_CHANGED='chat_changed';
+    const events = new EventTarget();
+    ctx.eventSource={on:(type,fn)=>events.addEventListener(type,fn),off:(type,fn)=>events.removeEventListener(type,fn),
+      emit:type=>events.dispatchEvent(new Event(type))};
+  });
+  await action(top,'人设').click();
+  await action(top,'编辑开场白 1').click();
+  await editor.locator('textarea').fill(old.first_mes+'嗯啦啦啦');
+  await editor.locator('[data-wb-editor-save]').click(); await action(top,'保存').click();
+  await top.getByRole('status').filter({hasText:'进入该角色只有开场白的聊天时会同步'}).waitFor();
+  await action(top,'关闭预设工坊').click();
+  await workshop.waitFor({state:'detached'});
+  assert.equal(await page.evaluate(()=>savedOpening.mes),old.first_mes+'嗯');
+  await page.evaluate(() => {
+    const ctx=SillyTavern.getContext();
+    ctx.characterId=ctx.characters.findIndex(c=>c.avatar==='绑定.png');
+    ctx.chat=[structuredClone(savedOpening)];
+    ctx.eventSource.emit(ctx.eventTypes.CHAT_CHANGED);
+  });
+  await page.waitForFunction(expected=>document.querySelector('#cc-fixture-opening').textContent===expected,old.first_mes+'嗯啦啦啦');
+  assert.deepEqual(await page.evaluate(()=>savedOpening.swipes),[old.first_mes+'嗯啦啦啦','另一开场']);
   await top.waitFor({state:'detached',timeout:5000});
   assert.equal(await panels.count(),0);
   assert.equal(await page.evaluate(()=>fixtureWorldWrites),3);

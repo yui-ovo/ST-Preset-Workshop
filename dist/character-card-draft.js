@@ -1,5 +1,6 @@
-import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.70';
-import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.70';
+import { personaFields, readCard, readBookEntry } from './character-card-core.js?v=2.98.71';
+import { embeddedBook, updatedWorld } from './character-card-world.js?v=2.98.71';
+import { runtimeResource } from './runtime-resources.js';
 
 export const dataOf = card => card.raw.data ?? card.raw;
 function rawWithFields(card, fields) {
@@ -157,7 +158,7 @@ async function syncOpening(win, context, avatar, opening, before, after) {
   let replaceStale = false;
   if (active && text === undefined) {
     // An earlier save may have left an older greeting in this chat. It could also be a hand edit.
-    if (!win.confirm?.('角色卡已保存。当前聊天的第一条消息与修改前的开场白不同，要用刚保存的开场白替换它吗？')) return;
+    if (!win.confirm?.('角色卡已保存。当前聊天的第一条消息与修改前的开场白不同，要用刚保存的开场白替换它吗？')) return true;
     text = next;
     replaceStale = true;
   }
@@ -188,6 +189,57 @@ async function syncOpening(win, context, avatar, opening, before, after) {
     if (live.reloadCurrentChat) await live.reloadCurrentChat();
     else if (win.TavernHelper?.setChatMessages) await win.TavernHelper.setChatMessages([{message_id:0}],{refresh:'affected'});
   }
+  return true;
+}
+
+// The workshop can be opened from the character list before the host has loaded a chat.
+const pendingOpenings = new Map();
+let stopWatchingOpenings;
+function watchOpening(win, ctx, avatar, before, after) {
+  const source = ctx.eventSource, types = ctx.eventTypes || ctx.event_types;
+  const events = new Set([types?.CHAT_CHANGED,types?.CHAT_LOADED].filter(Boolean));
+  if (!source?.on || !events.size || !win.SillyTavern?.getContext) return false;
+  const last = pendingOpenings.get(avatar);
+  pendingOpenings.set(avatar,{before:last?.after === before ? last.before : before,after});
+  if (stopWatchingOpenings) return true;
+  let timer;
+  function onChatChanged() {
+    win.clearTimeout(timer);
+    // Let the host finish opening the chat before saving or reloading its first message.
+    timer = win.setTimeout(async () => {
+      const live = win.SillyTavern.getContext();
+      const card = live.characters?.[live.characterId];
+      const change = pendingOpenings.get(card?.avatar);
+      if (!change) return;
+      const opening = currentOpening(live,card.avatar);
+      if (!opening) return;
+      pendingOpenings.delete(card.avatar);
+      try {
+        if ((card.data?.first_mes ?? card.first_mes) === change.after) {
+          const handled = await syncOpening(win,live,card.avatar,opening,change.before,change.after);
+          if (!handled && stopWatchingOpenings === stop && !pendingOpenings.has(card.avatar)) pendingOpenings.set(card.avatar,change);
+        }
+      } catch (error) {
+        if (stopWatchingOpenings === stop && !pendingOpenings.has(card.avatar)) pendingOpenings.set(card.avatar,change);
+        console.warn('[预设工坊] 打开聊天后同步开场白失败',error);
+        win.toastr?.warning?.('角色卡已保存，聊天开场白同步失败。');
+      } finally {
+        if (!pendingOpenings.size) stopWatchingOpenings?.();
+      }
+    },0);
+  }
+  function stop() {
+    win.clearTimeout(timer);
+    for (const event of events) (source.off || source.removeListener)?.call(source,event,onChatChanged);
+    globalThis.removeEventListener?.('pagehide',stop);
+    pendingOpenings.clear();
+    stopWatchingOpenings = undefined;
+  }
+  stopWatchingOpenings = stop;
+  for (const event of events) source.on(event,onChatChanged);
+  runtimeResource(globalThis).addEventListener?.('pagehide',stop);
+  onChatChanged();
+  return true;
 }
 
 export async function saveInstalled(win, context, avatar, baseline, next, source) {
@@ -280,7 +332,16 @@ export async function saveInstalled(win, context, avatar, baseline, next, source
     }
     catch { /* The world has already been saved. */ }
   }
-  if ('first_mes' in delta) await syncOpening(win,context,avatar,opening,original.first_mes,delta.first_mes);
+  if (source) source.openingNotice = '';
+  if (original.first_mes && delta.first_mes) {
+    const handled = await syncOpening(win,context,avatar,opening,original.first_mes,delta.first_mes);
+    if (!handled) {
+      const watching = watchOpening(win,context,avatar,original.first_mes,delta.first_mes);
+      if (source) source.openingNotice = watching ? '进入该角色只有开场白的聊天时会同步' : '当前酒馆未提供聊天切换通知';
+    }
+    else pendingOpenings.delete(avatar);
+    if (!pendingOpenings.size) stopWatchingOpenings?.();
+  }
   return syncBook;
 }
 

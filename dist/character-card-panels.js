@@ -1,10 +1,10 @@
-import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.70';
-import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.70';
-import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.70';
+import { compareCards, personaFields, readCard, readCardFile } from './character-card-core.js?v=2.98.71';
+import { attachBook, changeBookEntry, changeCard, dataOf, exportBlob, installedRaw, itemsOf, putItems, saveInstalled, transferItems, openInstalled } from './character-card-draft.js?v=2.98.71';
+import { cardDiffStyles, showCharacterResults } from './character-card-compare.js?v=2.98.71';
 import { confirmWorkshopClose } from './workshop-editing.js?v=2.98.49';
 import { runtimeResource } from './runtime-resources.js';
 
-import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.70';
+import { editBookFields, worldEntryView, embeddedBook } from './character-card-world.js?v=2.98.71';
 
 const names = ['A 旧卡', 'B 新卡'];
 const fresh = () => ({ card: null, saved: null, avatar: '', key: '', png: null, undo: [], selected: new Set(), multi: false, expanded: -1, search: false, query: '', notice: '' });
@@ -119,6 +119,7 @@ export function openCharacterCompare(opener, entryUI) {
       catch (error) { console.warn('世界书已保存，刷新世界书面板失败',error); }
     }
     s.saved = s.card; s.notice = bookSynced ? '已保存角色卡，同步世界书「' + s.card.binding + '」' : '已保存到酒馆角色卡';
+    if (s.source?.openingNotice) s.notice += '，' + s.source.openingNotice;
     draw();
   }
   async function download(i) {
