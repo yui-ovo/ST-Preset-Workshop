@@ -1,5 +1,16 @@
 function pmmRuntimeResource(target) { return globalThis.__PMM_RUNTIME_SCOPE__?.own(target) || target; }
 
+function pmmUsesTabletFloatingEntry(view) {
+  const nav = view.navigator;
+  if (/iPad/i.test(nav.userAgent) ||
+      (nav.maxTouchPoints > 0 && /Macintosh|MacIntel/i.test(`${nav.userAgent} ${nav.platform}`))) return true;
+  // Some tablet WebViews expose a desktop or custom UA. Use the primary input
+  // device on wide screens so a mouse-first laptop can keep its desktop entry.
+  if (view.innerWidth <= 768) return false;
+  return view.matchMedia?.('(pointer: coarse) and (hover: none)').matches === true ||
+    (nav.maxTouchPoints > 0 && /Android|iPhone|iPod/i.test(nav.userAgent));
+}
+
 /* ===== PMM_MUTATION_FILTER: keep host chat/other extensions out of UI scans. ===== */
 function pmmMutationsAffect(records, selector, includePageAttributes = false) {
   for (const record of records) {
@@ -2542,12 +2553,6 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
     });
   }
 
-  // iPadOS 的桌面网站 UA 会报告 Macintosh，不能只凭屏幕宽度识别触摸入口。
-  function isIPadFloatingEntry() {
-    const nav = parentDoc?.defaultView?.navigator || window.navigator;
-    return /iPad/i.test(nav.userAgent || '') || (/Macintosh|MacIntel/i.test(`${nav.userAgent} ${nav.platform}`) && nav.maxTouchPoints > 1);
-  }
-
   function ensureFabVisibilityControl(card, doc) {
     let fabToggle = card.querySelector('.pmm-mobile-fab-toggle');
     if (!fabToggle) {
@@ -2591,7 +2596,7 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
 
         if (!isMobile()) {
           [lightButton, darkButton, autoButton].filter(Boolean).forEach(button => button.style.removeProperty('display'));
-          const tablet = isIPadFloatingEntry();
+          const tablet = pmmUsesTabletFloatingEntry(parentDoc?.defaultView || window);
           Array.from(root.querySelectorAll('.pmm-runtime-theme-btn')).filter(button => !tablet || !button.classList.contains('pmm-mobile-fab-toggle')).forEach(button => button.remove());
           if (tablet) ensureFabVisibilityControl(card, doc);
           return;
@@ -4625,6 +4630,8 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
   };
   let scrollTimer = null;
   let pointerCandidate = null;
+  const ITEM_DRAG_TYPE = 'application/x-pmm-workshop-item';
+  let dragBoundary = null;
   let longTaskObserver = null;
   let reloadReason = null;
 
@@ -4706,10 +4713,40 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
   }
 
   function onDragStart(event) {
-    if (eventBelongsToWorkshop(event.target)) begin('drag');
+    if (!eventBelongsToWorkshop(event.target)) return;
+    begin('drag');
+    if (event.target?.closest?.(ROOT_SELECTOR) && event.target.closest('[draggable],.prompt-card,.prompt-item')) {
+      event.dataTransfer?.setData(ITEM_DRAG_TYPE, '1');
+    }
+  }
+
+  function isItemDrag(event) {
+    const types = Array.from(event.dataTransfer?.types || []);
+    return types.includes(ITEM_DRAG_TYPE) && !types.includes('Files');
+  }
+
+  function stopItemDragOver(event) {
+    if (isItemDrag(event)) event.stopPropagation();
+  }
+
+  function setDragBoundary(next) {
+    if (next === dragBoundary) return;
+    if (dragBoundary) pmmRuntimeResource(dragBoundary).removeEventListener('dragover', stopItemDragOver);
+    dragBoundary = next;
+    if (next) pmmRuntimeResource(next).addEventListener('dragover', stopItemDragOver);
+  }
+
+  // Tavern's body file importer brightens the whole page on dragover. Stop an
+  // internal drag just before it reaches body, after item and panel handlers.
+  function containItemDragOver(event) {
+    if (!isItemDrag(event)) return;
+    const boundary = event.target?.closest?.('body > *') || null;
+    setDragBoundary(boundary);
+    if (!boundary) event.stopPropagation();
   }
 
   function finishDrag() {
+    setDragBoundary(null);
     end('drag');
     end('pointer-drag');
     pointerCandidate = null;
@@ -4780,6 +4817,7 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
 
   function cleanup() {
     pmmRuntimeResource(globalThis).clearTimeout(scrollTimer);
+    setDragBoundary(null);
     for (const callback of cleanupCallbacks.splice(0)) {
       try { callback(); } catch (_) { }
     }
@@ -4840,6 +4878,7 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
   reloadReason = readReloadReason();
   listen(DOC, 'scroll', onScroll, { capture: true, passive: true });
   listen(DOC, 'dragstart', onDragStart, true);
+  listen(DOC, 'dragover', containItemDragOver, true);
   listen(DOC, 'dragend', finishDrag, true);
   listen(DOC, 'drop', finishDrag, true);
   listen(DOC, 'pointerdown', onPointerDown, { capture: true, passive: true });
@@ -12419,14 +12458,12 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
     return Math.min(view.innerWidth || 9999, view.innerHeight || 9999) <= 768;
   }
 
-  // 仅入口使用此判断，不改变 iPad 的工坊面板、编辑器或批量弹窗布局。
-  function isIPad() {
-    let nav = SELF.navigator;
-    try { nav = TOP.navigator || nav; } catch (_) {}
-    return /iPad/i.test(nav.userAgent || '') || (/Macintosh|MacIntel/i.test(`${nav.userAgent} ${nav.platform}`) && nav.maxTouchPoints > 1);
+  function usesTabletEntry() {
+    try { return pmmUsesTabletFloatingEntry(TOP); }
+    catch (_) { return pmmUsesTabletFloatingEntry(SELF); }
   }
 
-  function usesTouchFloatingEntry() { return isMobile() || isIPad(); }
+  function usesTouchFloatingEntry() { return isMobile() || usesTabletEntry(); }
 
   function documents() {
     const result = [];
@@ -12487,7 +12524,7 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
 
   function readPosition() {
     let saved = null;
-    const tablet = isIPad();
+    const tablet = usesTabletEntry();
     try { saved = JSON.parse((tablet ? TOP : SELF).localStorage?.getItem(tablet ? IPAD_POSITION_KEY : POSITION_KEY) || 'null'); } catch (_) {}
     return {
       dock:saved?.dock === 'left' ? 'left' : 'right',
@@ -12496,7 +12533,8 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
   }
 
   function savePosition(dock, top) {
-    try { (isIPad() ? TOP : SELF).localStorage?.setItem(isIPad() ? IPAD_POSITION_KEY : POSITION_KEY, JSON.stringify({ dock, top:Math.round(top) })); } catch (_) {}
+    const tablet = usesTabletEntry();
+    try { (tablet ? TOP : SELF).localStorage?.setItem(tablet ? IPAD_POSITION_KEY : POSITION_KEY, JSON.stringify({ dock, top:Math.round(top) })); } catch (_) {}
   }
 
   function readFloatingWidth(view = SELF) {
@@ -12816,7 +12854,7 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
     root.classList.toggle('pmm-floating-dock-left', nextDock === 'left');
     root.classList.toggle('pmm-floating-dock-right', nextDock === 'right');
     const nextTopValue = `${nextTop}px`;
-    const nextWidthValue = `${isIPad() && !isMobile() ? 328 : readFloatingWidth(view)}px`;
+    const nextWidthValue = `${usesTabletEntry() && !isMobile() ? 328 : readFloatingWidth(view)}px`;
     if (root.style.getPropertyValue('--pmm-mobile-floating-top') !== nextTopValue) {
       root.style.setProperty('--pmm-mobile-floating-top', nextTopValue);
     }
@@ -13277,7 +13315,7 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
     bindBranchSwitchNotice(root);
     bindAutoCollapseOnEdit(root);
     syncSelectOptions(root);
-    root.classList.toggle('pmm-floating-ipad', isIPad());
+    root.classList.toggle('pmm-floating-ipad', usesTabletEntry());
     if (usesTouchFloatingEntry()) {
       const entryEnabled = floatingEntryEnabled();
       root.classList.toggle('pmm-floating-entry-disabled', !entryEnabled);
@@ -15437,6 +15475,8 @@ import { installPresetSnapshotStorage } from './preset-snapshot-storage.js?v=2.9
   }
 
   function isSnapshotMobile(view) {
+    // Wide iPads can request a desktop site while their visible viewport still moves.
+    if (Number(view?.navigator?.maxTouchPoints) > 0) return true;
     try {
       const media = view?.matchMedia?.('(max-width:768px)');
       if (typeof media?.matches === 'boolean') return media.matches;
@@ -16254,7 +16294,7 @@ import { installPresetSnapshotStorage } from './preset-snapshot-storage.js?v=2.9
     style.id = STYLE_ID;
     style.textContent = `
       .pmm-switch-snapshot-overlay{position:fixed!important;inset:0!important;z-index:2147483600!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:18px!important;box-sizing:border-box!important;background:rgba(0,0,0,.48)!important;backdrop-filter:blur(4px)!important;-webkit-backdrop-filter:blur(4px)!important;color:var(--pm-text-primary,var(--SmartThemeBodyColor,#e5e7eb))!important;font-family:inherit!important}
-      .pmm-switch-snapshot-dialog{position:relative!important;width:min(520px,100%)!important;max-height:min(680px,calc(100dvh - 36px))!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;border:1px solid var(--wbs-line,color-mix(in srgb,var(--pm-text-primary,var(--SmartThemeBodyColor,#e5e7eb)) 10%,transparent))!important;border-radius:16px!important;background:var(--pm-panel-bg,var(--SmartThemeBlurTintColor,#1b1d24))!important;box-shadow:0 20px 64px rgba(0,0,0,.38)!important}
+      .pmm-switch-snapshot-dialog{position:relative!important;width:min(520px,100%)!important;max-height:min(680px,calc(var(--pmm-switch-snapshot-visible-height,100dvh) - 36px))!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;border:1px solid var(--wbs-line,color-mix(in srgb,var(--pm-text-primary,var(--SmartThemeBodyColor,#e5e7eb)) 10%,transparent))!important;border-radius:16px!important;background:var(--pm-panel-bg,var(--SmartThemeBlurTintColor,#1b1d24))!important;box-shadow:0 20px 64px rgba(0,0,0,.38)!important}
       .pmm-switch-snapshot-head{display:flex!important;align-items:flex-start!important;justify-content:space-between!important;gap:14px!important;padding:16px 18px 13px!important;border-bottom:0!important}
       .pmm-switch-snapshot-head h2{display:flex!important;align-items:center!important;gap:8px!important;margin:0!important;font-size:15px!important;font-weight:650!important;color:inherit!important}.pmm-switch-snapshot-head h2 i{color:var(--pm-quote-color,var(--SmartThemeQuoteColor,#7c93ce))!important}.pmm-switch-snapshot-head p{margin:5px 0 0!important;font-size:11px!important;opacity:.62!important}
       .pmm-switch-snapshot-close,.pmm-switch-snapshot-more{display:flex!important;align-items:center!important;justify-content:center!important;border:1px solid transparent!important;background:transparent!important;color:inherit!important;cursor:pointer!important;border-radius:7px!important}.pmm-switch-snapshot-close{width:28px!important;height:28px!important;opacity:.65!important}.pmm-switch-snapshot-close:hover,.pmm-switch-snapshot-more:hover{background:rgba(127,127,127,.12)!important;opacity:1!important}
@@ -16266,6 +16306,13 @@ import { installPresetSnapshotStorage } from './preset-snapshot-storage.js?v=2.9
       .pmm-switch-snapshot-actions{display:flex!important;align-items:center!important;gap:3px!important;flex:0 0 auto!important}.pmm-switch-snapshot-actions>button:first-of-type{min-width:42px!important;height:28px!important;padding:0 8px!important;font-size:11px!important}.pmm-switch-snapshot-more{width:25px!important;height:28px!important;font-size:10px!important;opacity:.58!important}.pmm-switch-snapshot-menu-wrap{position:relative!important}.pmm-switch-snapshot-menu{position:absolute!important;z-index:2!important;top:calc(100% + 4px)!important;right:0!important;display:flex!important;flex-direction:column!important;min-width:156px!important;padding:5px!important;border:1px solid var(--pm-border,var(--SmartThemeBorderColor,rgba(148,163,184,.32)))!important;border-radius:9px!important;background:var(--pm-card-bg,var(--SmartThemeBlurTintColor,#232630))!important;box-shadow:0 10px 24px rgba(0,0,0,.28)!important}.pmm-switch-snapshot-menu--pending{visibility:hidden!important}.pmm-switch-snapshot-menu button{display:flex!important;align-items:center!important;gap:7px!important;min-height:29px!important;padding:0 8px!important;border:0!important;border-radius:6px!important;background:transparent!important;color:inherit!important;text-align:left!important;font:inherit!important;font-size:11px!important;cursor:pointer!important}.pmm-switch-snapshot-menu button:hover{background:rgba(127,127,127,.12)!important}.pmm-switch-snapshot-menu button i{width:11px!important;opacity:.65!important}.pmm-switch-character-picker-layer{position:absolute!important;inset:0!important;z-index:6!important;box-sizing:border-box!important;display:flex!important;align-items:center!important;justify-content:center!important;padding:14px!important}.pmm-switch-character-picker-backdrop{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;border:0!important;background:rgba(0,0,0,.48)!important;backdrop-filter:blur(2px)!important;-webkit-backdrop-filter:blur(2px)!important;cursor:pointer!important}.pmm-switch-character-picker{position:relative!important;z-index:1!important;box-sizing:border-box!important;width:min(390px,100%)!important;max-height:calc(100% - 10px)!important;display:flex!important;flex-direction:column!important;overflow:hidden!important;border:1px solid var(--pm-border,var(--SmartThemeBorderColor,rgba(148,163,184,.38)))!important;border-radius:13px!important;background:var(--pm-card-bg,var(--SmartThemeBlurTintColor,#232630))!important;box-shadow:0 16px 42px rgba(0,0,0,.38)!important}.pmm-switch-character-picker>header{display:flex!important;align-items:flex-start!important;justify-content:space-between!important;gap:12px!important;padding:13px 14px 11px!important;border-bottom:1px solid rgba(148,163,184,.18)!important}.pmm-switch-character-picker>header h3{display:flex!important;align-items:center!important;gap:7px!important;margin:0!important;font-size:13px!important}.pmm-switch-character-picker>header h3 i{color:#22c55e!important}.pmm-switch-character-picker>header small{display:block!important;margin-top:4px!important;font-size:9px!important;opacity:.58!important}.pmm-switch-character-picker>header button{display:flex!important;align-items:center!important;justify-content:center!important;width:25px!important;height:25px!important;border:0!important;border-radius:6px!important;background:transparent!important;color:inherit!important;cursor:pointer!important;opacity:.65!important}.pmm-switch-character-picker-search{box-sizing:border-box!important;display:flex!important;align-items:center!important;gap:7px!important;margin:11px 12px 8px!important;padding:0 9px!important;height:34px!important;border:1px solid rgba(148,163,184,.28)!important;border-radius:8px!important;background:rgba(127,127,127,.07)!important}.pmm-switch-character-picker-search:focus-within{border-color:#22c55e!important}.pmm-switch-character-picker-search i{font-size:10px!important;opacity:.55!important}.pmm-switch-character-picker-search input{min-width:0!important;flex:1 1 auto!important;border:0!important;outline:0!important;background:transparent!important;color:inherit!important;font:inherit!important;font-size:11px!important}.pmm-switch-character-picker-list{min-height:90px!important;overflow:auto!important;padding:0 8px 8px!important}.pmm-switch-character-picker-option{box-sizing:border-box!important;display:flex!important;align-items:center!important;gap:9px!important;width:100%!important;min-height:39px!important;margin:2px 0!important;padding:6px 8px!important;border:1px solid transparent!important;border-radius:8px!important;background:transparent!important;color:inherit!important;text-align:left!important;font:inherit!important;cursor:pointer!important}.pmm-switch-character-picker-option:hover{background:rgba(127,127,127,.09)!important}.pmm-switch-character-picker-option>i{width:14px!important;color:inherit!important;font-size:13px!important;opacity:.5!important}.pmm-switch-character-picker-option>span{display:flex!important;min-width:0!important;flex-direction:column!important;gap:2px!important}.pmm-switch-character-picker-option strong{overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;font-size:11px!important;font-weight:600!important}.pmm-switch-character-picker-option small{overflow:hidden!important;text-overflow:ellipsis!important;white-space:nowrap!important;font-size:9px!important;opacity:.5!important}.pmm-switch-character-picker-option.is-selected{border-color:rgba(34,197,94,.3)!important;background:rgba(34,197,94,.09)!important}.pmm-switch-character-picker-option.is-selected>i{color:#22c55e!important;opacity:1!important}.pmm-switch-character-picker-empty{display:flex!important;align-items:center!important;justify-content:center!important;min-height:90px!important;font-size:10px!important;opacity:.58!important}.pmm-switch-character-picker-actions{display:flex!important;align-items:center!important;justify-content:flex-end!important;gap:7px!important;padding:10px 12px!important;border-top:1px solid rgba(148,163,184,.18)!important}.pmm-switch-character-picker-actions>span{margin-right:auto!important;font-size:9px!important;opacity:.58!important}.pmm-switch-character-picker-actions button{height:29px!important;padding:0 10px!important;border:1px solid rgba(148,163,184,.28)!important;border-radius:7px!important;background:rgba(127,127,127,.07)!important;color:inherit!important;font:inherit!important;font-size:10px!important;cursor:pointer!important}.pmm-switch-character-picker-actions button:last-child{border-color:rgba(34,197,94,.45)!important;background:rgba(34,197,94,.15)!important;font-weight:600!important}.pmm-switch-character-picker-actions button i{margin-right:4px!important}.pmm-switch-snapshot-empty{min-height:150px!important;display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:8px!important;text-align:center!important;font-size:12px!important;opacity:.72!important}.pmm-switch-snapshot-empty i{font-size:22px!important;opacity:.55!important}.pmm-switch-snapshot-empty small{max-width:250px!important;font-size:10px!important;line-height:1.5!important;opacity:.72!important}.pmm-switch-snapshot-dialog footer{padding:11px 18px!important;border-top:0!important;font-size:10px!important;line-height:1.45!important;opacity:.55!important}
       .pmm-switch-character-picker-actions{flex-wrap:wrap!important}.pmm-switch-snapshot-menu .pmm-switch-snapshot-clear-characters:not(:disabled){color:#ef6b6b!important}.pmm-switch-snapshot-menu .pmm-switch-snapshot-clear-characters:disabled{pointer-events:none!important;background:transparent!important;color:inherit!important;opacity:.25!important}
       .pmm-switch-snapshot-row.is-active{background:color-mix(in srgb,var(--pm-quote-color,var(--SmartThemeQuoteColor,#6b7db2)) 7%,transparent)!important}.pmm-switch-snapshot-actions>button.is-current:disabled,.pmm-switch-snapshot-default-actions>button:disabled{cursor:default!important;pointer-events:none!important;border-color:rgba(148,163,184,.20)!important;background:rgba(127,127,127,.07)!important;color:inherit!important;opacity:.48!important}
+    `;
+    style.textContent += `
+      #pmm-switch-snapshots-test52-overlay,
+      #pmm-switch-snapshots-test52-overlay > .pmm-switch-snapshot-dialog {
+        margin:0!important; transform:none!important; translate:none!important;
+      }
+      #pmm-switch-snapshots-test52-overlay > .pmm-switch-snapshot-dialog { inset:auto!important; }
     `;
     style.textContent += `@media (max-width:768px){#pmm-switch-snapshots-test52-overlay{align-items:flex-end!important}.pmm-switch-snapshot-overlay{--pmm-switch-snapshot-safe-top:max(8px,env(safe-area-inset-top,0px));--pmm-switch-snapshot-safe-right:max(8px,env(safe-area-inset-right,0px));--pmm-switch-snapshot-safe-bottom:max(8px,env(safe-area-inset-bottom,0px));--pmm-switch-snapshot-safe-left:max(8px,env(safe-area-inset-left,0px));padding:var(--pmm-switch-snapshot-safe-top) var(--pmm-switch-snapshot-safe-right) var(--pmm-switch-snapshot-safe-bottom) var(--pmm-switch-snapshot-safe-left)!important}.pmm-switch-snapshot-dialog{max-height:min(650px,calc(var(--pmm-switch-snapshot-visible-height,100dvh) - var(--pmm-switch-snapshot-safe-top) - var(--pmm-switch-snapshot-safe-bottom)))!important}}`;
     style.textContent += `

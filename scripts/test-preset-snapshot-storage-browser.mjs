@@ -57,6 +57,7 @@ try {
   for (const width of [390, 820, 1280]) {
     saved = original(); writes = []; reads = 0; fail = false;
     const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: width < 1000 });
+    if (width === 820) await context.addInitScript(() => Object.defineProperty(navigator, 'maxTouchPoints', { value:5 }));
     const page = await context.newPage(), errors = []; page.on('pageerror', e => errors.push(e.message));
     page.on('dialog', dialog => dialog.accept());
     await page.goto(url + '?seed'); await page.waitForFunction(() => window.ready); await settled(page);
@@ -71,7 +72,48 @@ try {
     assert.deepEqual(plain, original());
     await page.click(process.env.PMM_TEST_SNAPSHOT_ONLY ? '[data-pmm-native-preset-action="snapshot"]' : '#open'); await status(page).filter({ hasText: '已保存到预设' }).waitFor();
     assert.equal(await page.locator('.pmm-switch-snapshot-row').count(), 1);
-    if (width === 820) await page.evaluate(() => document.body.className = 'light');
+    if (width === 820) {
+      await page.evaluate(() => document.body.className = 'light');
+      const theme = await page.addStyleTag({ content: `
+        body > div { transform:translateY(-50%)!important }
+        section[role="dialog"] { top:-150px!important; translate:0 -25%!important }
+      ` });
+      // Tablet portrait, a reduced visual viewport, then landscape while the sheet is open.
+      for (const [layoutWidth, layoutHeight, offsetTop, visibleHeight] of [[820,844,0,844],[820,844,180,530],[1180,820,0,820]]) {
+        await page.setViewportSize({ width:layoutWidth, height:layoutHeight });
+        await page.evaluate(([offsetTop, visibleHeight]) => {
+          const vv = visualViewport;
+          for (const [key, value] of Object.entries({ offsetTop, pageTop:scrollY + offsetTop, height:visibleHeight })) {
+            Object.defineProperty(vv, key, { configurable:true, value });
+          }
+          vv.dispatchEvent(new Event('resize'));
+        }, [offsetTop, visibleHeight]);
+        await page.waitForFunction(() => {
+          const sheet = document.querySelector('.pmm-switch-snapshot-dialog');
+          const overlay = sheet.parentElement.getBoundingClientRect();
+          const r = sheet.getBoundingClientRect(), vv = visualViewport;
+          return Math.abs(overlay.y - vv.offsetTop) < 1 && Math.abs(overlay.height - vv.height) < 1
+            && r.top >= vv.offsetTop && r.bottom <= vv.offsetTop + vv.height
+            && r.left >= vv.offsetLeft && r.right <= vv.offsetLeft + vv.width;
+        }, undefined, { timeout:5000 }).catch(async error => {
+          const metrics = await page.evaluate(() => ({
+            overlay:document.querySelector('.pmm-switch-snapshot-overlay').getBoundingClientRect().toJSON(),
+            sheet:document.querySelector('.pmm-switch-snapshot-dialog').getBoundingClientRect().toJSON(),
+            viewport:[visualViewport.offsetLeft, visualViewport.offsetTop, visualViewport.width, visualViewport.height],
+          }));
+          throw new Error(`Tablet snapshot not fully visible: ${JSON.stringify(metrics)}`, { cause:error });
+        });
+      }
+      await page.evaluate(() => {
+        for (const key of ['offsetTop','pageTop','height']) delete visualViewport[key];
+      });
+      await page.setViewportSize({ width, height:844 });
+      await theme.evaluate(el => el.remove());
+      await page.waitForFunction(() => {
+        const overlay = document.querySelector('.pmm-switch-snapshot-overlay').getBoundingClientRect();
+        return Math.abs(overlay.width - visualViewport.width) < 1 && Math.abs(overlay.height - visualViewport.height) < 1;
+      });
+    }
     const b = await page.locator('.pmm-switch-snapshot-dialog').boundingBox();
     assert(b.y >= 0 && b.y + b.height <= 844 && b.x >= 0 && b.x + b.width <= width);
     if (width <= 768) assert(b.height <= 844 * .6 + 1, 'Mobile dialog keeps existing height cap');

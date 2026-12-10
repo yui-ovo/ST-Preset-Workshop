@@ -3,6 +3,49 @@ import assert from 'node:assert/strict';
 export async function verifyDndCompat(page, frame, engine) {
   page.setDefaultTimeout(7000);
   await page.evaluate(() => {
+    // Reproduce Tavern's body-level file drop highlight, including a row
+    // consuming drop before it can reach the host.
+    document.body.addEventListener('dragover', () => document.body.classList.add('dragover'));
+    document.body.addEventListener('drop', () => document.body.classList.remove('dragover'));
+    const style = document.createElement('style');
+    style.textContent = 'body.dragover { filter:brightness(1.1) }';
+    document.head.append(style);
+  });
+  const hostDrags = await page.evaluate(() => {
+    const source = document.createElement('div');
+    source.draggable = true;
+    document.querySelector('#preset-manager-main-panel').append(source);
+    let rowHandled = false;
+    source.addEventListener('dragover', () => { rowHandled = true; });
+    source.addEventListener('drop', event => event.stopPropagation());
+    const outside = document.createElement('div');
+    document.body.append(outside);
+    const fire = (target, type, dataTransfer) =>
+      target.dispatchEvent(new DragEvent(type, { bubbles:true, cancelable:true, dataTransfer }));
+    const isBright = () => document.body.classList.contains('dragover');
+    const internal = new DataTransfer();
+    fire(source, 'dragstart', internal);
+    fire(source, 'dragover', internal);
+    fire(source, 'drop', internal);
+    fire(source, 'dragend', internal);
+    const afterDrop = isBright();
+    fire(source, 'dragstart', internal);
+    fire(outside, 'dragover', internal);
+    fire(document.body, 'dragover', internal);
+    fire(source, 'dragend', internal);
+    const afterCancelOutside = isBright();
+    const file = new DataTransfer();
+    file.items.add(new File(['{}'], 'card.json'));
+    fire(source, 'dragover', file);
+    const fileHighlight = getComputedStyle(document.body).filter;
+    fire(outside, 'drop', file);
+    outside.remove();
+    source.remove();
+    return { rowHandled, afterDrop, afterCancelOutside, fileHighlight, afterFileDrop:isBright() };
+  });
+  assert.deepEqual(hostDrags, { rowHandled:true, afterDrop:false, afterCancelOutside:false,
+    fileHighlight:'brightness(1.1)', afterFileDrop:false });
+  await page.evaluate(() => {
     const api = window.__PMM_MOBILE_DND_COMPAT_V266__;
     api.setEnabled(false);
     const add = document.addEventListener;
@@ -56,6 +99,7 @@ export async function verifyDndCompat(page, frame, engine) {
   await touch('touchend','p1',destination);
   await page.waitForTimeout(150);
   assert.deepEqual(await order(),['p1','p0',...before.slice(2)],'Single drop updates real preset order despite native races');
+  assert.equal(await page.evaluate(()=>document.body.classList.contains('dragover')),false);
   assert.equal(await page.locator('.pmm-dnd-compat-ghost').count(),0);
 
   // Moving before the hold threshold remains scrolling, never a drop.

@@ -18,7 +18,7 @@ const controls = runtimePrelude + `(() => {
   const parentDoc=document,docs=[document],FAB_RUNTIME_TOKEN=Symbol(),FAB_VISIBILITY_KEY='pmm_mobile_fab_visible_v1';
   const isMobile=()=>innerWidth<=768;
   const makeFab=()=>{},removeFab=()=>{},ensureBranchEntryVisibilityControls=()=>{},setRuntimeButtonVisual=()=>{};
-  ${['fabIsEnabled','saveFabEnabled','setFabEnabled','setFabSwitchVisual','isIPadFloatingEntry','ensureFabVisibilityControl','ensureWorkshopControls'].map(fn).join('\n')}
+  ${['fabIsEnabled','saveFabEnabled','setFabEnabled','setFabSwitchVisual','ensureFabVisibilityControl','ensureWorkshopControls'].map(fn).join('\n')}
   window.refreshControls=()=>ensureWorkshopControls(document);
   refreshControls();
 })();`;
@@ -48,10 +48,14 @@ const server = createServer((req,res)=>{res.setHeader('Content-Type','text/html;
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch({channel:'msedge',headless:true});
 const url=`http://127.0.0.1:${server.address().port}`;
-async function setup({width=820,height=1180,ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15',touch=true}={}) {
+async function setup({width=820,height=1180,ua='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/18.0 Safari/605.1.15',touch=true,mouseFirst=false}={}) {
   const page=await browser.newPage({viewport:{width,height},userAgent:ua,hasTouch:touch});
   // Edge may expose the host touchscreen even with hasTouch:false. Pin the fixture.
   await page.addInitScript(points=>Object.defineProperty(navigator,'maxTouchPoints',{get:()=>points}),touch?5:0);
+  if (mouseFirst) await page.addInitScript(()=>{
+    const nativeMatch = window.matchMedia.bind(window);
+    window.matchMedia = query => nativeMatch(query === '(pointer: coarse) and (hover: none)' ? 'not all' : query);
+  });
   page.errors=[];page.on('pageerror',err=>page.errors.push(err.message));
   await page.goto(url);
   await install(page);
@@ -135,8 +139,10 @@ try {
   for(const cfg of [
     {width:768,height:1024,ua:'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)',touch:true,adapted:true},
     {width:390,height:844,ua:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',touch:true,adapted:true},
+    {width:1280,height:800,ua:'Mozilla/5.0 (Linux; Android 15; Tablet)',touch:true,adapted:true},
+    {width:1024,height:720,ua:'TauriTavern/2.5.1',touch:true,adapted:true},
     {width:1280,height:800,ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',touch:false,adapted:false},
-    {width:1280,height:800,ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',touch:true,adapted:false},
+    {width:1280,height:800,ua:'Mozilla/5.0 (Windows NT 10.0; Win64; x64)',touch:true,mouseFirst:true,adapted:false},
     {width:1280,height:800,ua:'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15)',touch:false,adapted:false},
   ]) {
     const p=await setup(cfg);
