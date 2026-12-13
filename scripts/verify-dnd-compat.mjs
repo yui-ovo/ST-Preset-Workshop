@@ -141,4 +141,59 @@ export async function verifyDndCompat(page, frame, engine) {
   assert.deepEqual(await order(),['p2','p3','p1','p0',...before.slice(4)],'Batch drag preserves original list order, regardless of selection order');
   assert.equal(await page.locator('.pmm-dnd-compat-ghost').count(),0);
   console.log(`${engine}: compatibility native-start races, real single/batch drops, scroll/cancel and mode switching passed`);
+
+  await page.setViewportSize({ width:1180, height:820 });
+  await frame.evaluate(async () => (await __PMM_LOAD_WORLDBOOK_STITCH__()).open());
+  const source = page.locator('[data-wb-drag-side="bottom"]').first();
+  await source.waitFor();
+  const list = page.locator('.pm-main-wrapper > .preset-panel .prompt-panel__list').first();
+  for (const grouped of [false, true]) {
+    if (grouped) {
+      await frame.evaluate(async () => {
+        const { main, groups } = testStores();
+        const name = main.currentPresetName;
+        const section = { id:'section_drop', displayName:'测试分组', itemIds:main.prompts.slice(0,5).map(p => p.id) };
+        await groups.restorePresetSnapshot(name, {
+          ...groups.getPanelState(name), groupSource:'manual', sections:[section],
+        }, main.prompts);
+      });
+      await list.locator('[data-section-id="section_drop"] .prompt-card').first().waitFor();
+    }
+    for (const [size, zone] of [[3,'padding'], [40000,'padding'], [100,'gap'], [20,'above']]) {
+      const previous = await order();
+      const anchor = list.locator('.prompt-card[data-prompt-id]').nth(1);
+      await anchor.scrollIntoViewIfNeeded();
+      const hit = await anchor.evaluate((card, { size, zone }) => {
+        const entry = __PMM_WORLDBOOK_STITCH_TEST3__.state.bottom.entries[0];
+        entry.content = '字'.repeat(size);
+        const row = card.closest('.prompt-item');
+        const rect = card.getBoundingClientRect();
+        const clientX = rect.left + rect.width / 2;
+        const clientY = zone === 'gap' ? row.getBoundingClientRect().bottom + 1
+          : zone === 'above' ? rect.top - 4 : rect.bottom + 4;
+        const target = document.elementFromPoint(clientX, clientY);
+        const origin = document.querySelector('[data-wb-drag-side="bottom"]');
+        const dataTransfer = new DataTransfer();
+        const fire = (el, type) => el.dispatchEvent(new DragEvent(type, {
+          dataTransfer, clientX, clientY, bubbles:true, cancelable:true,
+        }));
+        fire(origin, 'dragstart');
+        fire(target, 'dragover');
+        fire(target, 'drop');
+        fire(origin, 'dragend');
+        return target.className;
+      }, { size, zone });
+      await frame.waitForFunction(count => testStores().main.prompts.length === count + 1, previous.length);
+      const next = await order();
+      const index = zone === 'above' ? 1 : 2;
+      assert.deepEqual(next.filter((_, i) => i !== index), previous, JSON.stringify({ grouped, size, zone, hit }));
+      if (grouped) {
+        const ids = await frame.evaluate(() => testStores().groups.getPanelState('First').sections[0].itemIds);
+        assert.deepEqual(ids, next.slice(0, ids.length));
+        assert.ok(ids.includes(next[index]));
+      }
+    }
+  }
+  assert.equal(await page.evaluate(() => fixtureWorldWrites), 0);
+  console.log(engine + ': tablet worldbook to preset row padding, gaps and saved section order passed');
 }

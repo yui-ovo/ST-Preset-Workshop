@@ -2386,8 +2386,21 @@ function pmmRuntimeResource(target) { return globalThis.__PMM_RUNTIME_SCOPE__?.o
   }
 
   function nativeDropPlacement(event) {
-    const card = event.target?.closest?.('.prompt-item[data-prompt-id],.prompt-card[data-prompt-id],[data-pm-identifier]');
-    const { section, targetSectionId } = nativeDropSectionFromNode(card || event.target);
+    const selector = '.prompt-item[data-prompt-id],.prompt-card[data-prompt-id],[data-pm-identifier]';
+    const target = event.target;
+    const { section, targetSectionId } = nativeDropSectionFromNode(target);
+    // The outer row includes padding above and below the card that owns the ID.
+    let card = target.closest(selector) || target.closest('.prompt-item')?.querySelector(selector);
+    if (!card && target.matches('.prompt-panel__list,.section-content')) {
+      // A gap between rows belongs to the list itself. Keep the section of
+      // the drop surface, including when the adjacent row is inside a group.
+      for (const row of target.querySelectorAll(selector)) {
+        const rect = row.getBoundingClientRect();
+        if (!rect.height) continue;
+        card = row;
+        if (event.clientY < rect.top + rect.height / 2) break;
+      }
+    }
     const targetDispatcher = nativePresetDropDispatcher();
     const targetPanelComponent = targetDispatcher?.component || null;
     const cardName = nativeDropTargetName(card);
