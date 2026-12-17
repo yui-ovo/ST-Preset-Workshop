@@ -18,7 +18,8 @@ const controls = runtimePrelude + `(() => {
   const parentDoc=document,docs=[document],FAB_RUNTIME_TOKEN=Symbol(),FAB_VISIBILITY_KEY='pmm_mobile_fab_visible_v1';
   const isMobile=()=>innerWidth<=768;
   const makeFab=()=>{},removeFab=()=>{},ensureBranchEntryVisibilityControls=()=>{},setRuntimeButtonVisual=()=>{};
-  ${['fabIsEnabled','saveFabEnabled','setFabEnabled','setFabSwitchVisual','ensureFabVisibilityControl','ensureWorkshopControls'].map(fn).join('\n')}
+  ${['fabIsEnabled','saveFabEnabled','applyFabVisibility','setFabEnabled','setFabSwitchVisual','ensureFabVisibilityControl','ensureWorkshopControls'].map(fn).join('\n')}
+  applyFabVisibility(fabIsEnabled());
   window.refreshControls=()=>ensureWorkshopControls(document);
   refreshControls();
 })();`;
@@ -106,7 +107,8 @@ try {
   await page.reload();await install(page);
   assert.equal((await rect(page)).x,0,'Reload retains dock');
   await pointer(page,'pointerdown',8,600);await pointer(page,'pointermove',130,1600);await pointer(page,'pointerup',130,1600);
-  await page.setViewportSize({width:1180,height:820});await page.waitForTimeout(100);
+  await page.setViewportSize({width:1180,height:820});
+  await page.waitForFunction(()=>document.querySelector('.floating-panel-root').getBoundingClientRect().bottom<=innerHeight,null,{timeout:1500});
   r=await rect(page);assert.ok(r.y>=0 && r.y+r.height<=820 && r.x+r.width<=1180,'Rotation clamps entry inside viewport');
   await idle(page);
   await page.waitForTimeout(450);
@@ -136,6 +138,35 @@ try {
   await pointer(page,'pointerdown',810,300);
   assert.equal(await page.evaluate(()=>listenerRecords.length),0,'Cleanup removes start handlers too');
   assert.deepEqual(page.errors,[]);await page.close();
+  // A tablet can suspend the hidden runtime frame while the host stays interactive.
+  const tablet=await setup({width:1080,height:720,ua:'Mozilla/5.0 (Linux; Android 14; Tablet)'});
+  await tablet.frames()[1].evaluate(()=>{window.requestAnimationFrame=()=>42;});
+  await tablet.addStyleTag({content:'.edge-tab{visibility:visible!important;pointer-events:auto!important}'});
+  const toggle=tablet.locator('.pmm-mobile-fab-toggle');
+  await tablet.locator('.edge-tab').tap();
+  assert.equal(await tablet.locator('.panel-wrapper').isVisible(),true);
+  await toggle.tap();
+  assert.equal(await rect(tablet),null,'Hide the entire expanded entry even with the runtime frame paused');
+  await tablet.evaluate(()=>{
+    document.querySelector('#preset-manager-main-panel').remove();
+    const host=document.querySelector('#preset-manager-floating-panel');
+    const replacement=host.cloneNode(true);
+    replacement.querySelector('.panel-action').onclick=host.querySelector('.panel-action').onclick;
+    replacement.firstElementChild.className='floating-panel-root floating-mode';
+    host.replaceWith(replacement);
+  });
+  for(const [width,height] of [[720,1080],[1080,720]]){
+    await tablet.setViewportSize({width,height});
+    await tablet.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    assert.equal(await rect(tablet),null,'Hidden entry stays out of the layout after rotation');
+  }
+  await idle(tablet);
+  assert.equal(await rect(tablet,'.edge-tab'),null,'A remounted native arrow must stay hidden across rotations');
+  await tablet.locator('#native-entry').click();
+  await toggle.tap();await tablet.waitForTimeout(100);
+  assert.equal(await tablet.locator('.edge-tab').isVisible(),true);
+  assert.equal((await rect(tablet)).x,1056,'Restored arrow docks using the visible page frame');
+  assert.deepEqual(tablet.errors,[]);await tablet.close();
   for(const cfg of [
     {width:768,height:1024,ua:'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X)',touch:true,adapted:true},
     {width:390,height:844,ua:'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',touch:true,adapted:true},
@@ -150,6 +181,13 @@ try {
     assert.equal(await p.locator('.pmm-mobile-fab-toggle').count(),cfg.adapted?1:0);
     if(cfg.adapted){await pointer(p,'pointerdown',cfg.width-8,300);await pointer(p,'pointermove',20,400);await pointer(p,'pointerup',20,400);assert.equal((await rect(p)).x,0);}
     else {await p.locator('.edge-tab').click();assert.equal(await p.evaluate(()=>nativeMouse),1,'Desktop retains native mouse handler');}
+    if(cfg.mouseFirst){
+      await p.evaluate(()=>localStorage.setItem('pmm_mobile_fab_visible_v1','0'));
+      await p.reload();await install(p);
+      assert.equal(await rect(p),null,'Mouse-first mode respects the saved hidden preference');
+      await p.locator('.pmm-mobile-fab-toggle').click({timeout:2000});
+      assert.ok(await rect(p),'Native controls can restore the desktop toolbar');
+    }
     await idle(p);assert.deepEqual(p.errors,[]);await p.close();
   }
   console.log('iPad floating entry passed: touch/desktop UA, iframe, rotation, persistence, visibility/native reopening, cleanup, idle, phone and desktop regressions.');

@@ -2081,8 +2081,26 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
     } catch (_) {}
   }
 
+  // Hide the host itself, even before Vue mounts or replaces the desktop arrow.
+  // This must not wait for an animation frame in the hidden runtime iframe.
+  function applyFabVisibility(enabled) {
+    for (const doc of docs) {
+      const id = 'pmm-floating-entry-hidden-style';
+      const existing = doc.getElementById(id);
+      if (enabled) {
+        existing?.remove();
+      } else if (!existing) {
+        const style = pmmRuntimeResource(doc).createElement('style');
+        style.id = id;
+        style.textContent = 'html:root body #preset-manager-floating-panel, html:root body #pm-mobile-fab-standalone { display:none!important }';
+        pmmRuntimeResource(doc.head || doc.documentElement).appendChild(style);
+      }
+    }
+  }
+
   function setFabEnabled(enabled, notify = true) {
     saveFabEnabled(enabled);
+    applyFabVisibility(enabled);
     try { (window.top || window).dispatchEvent(new (window.top || window).Event('pmm-floating-visibility-change')); } catch (_) {}
     docs.forEach(doc => {
       if (!doc) return;
@@ -2603,9 +2621,10 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
 
         if (!isMobile()) {
           [lightButton, darkButton, autoButton].filter(Boolean).forEach(button => button.style.removeProperty('display'));
-          const tablet = pmmUsesTabletFloatingEntry(parentDoc?.defaultView || window);
-          Array.from(root.querySelectorAll('.pmm-runtime-theme-btn')).filter(button => !tablet || !button.classList.contains('pmm-mobile-fab-toggle')).forEach(button => button.remove());
-          if (tablet) ensureFabVisibilityControl(card, doc);
+          // Keep a way to restore the entry after switching to a mouse-first layout.
+          const showToggle = pmmUsesTabletFloatingEntry(parentDoc?.defaultView || window) || !fabIsEnabled();
+          Array.from(root.querySelectorAll('.pmm-runtime-theme-btn')).filter(button => !showToggle || !button.classList.contains('pmm-mobile-fab-toggle')).forEach(button => button.remove());
+          if (showToggle) ensureFabVisibilityControl(card, doc);
           return;
         }
 
@@ -4290,6 +4309,7 @@ export{xo as mountMainPanel,fo as toggleMainPanel,bo as unmountMainPanel};
     fixDiffDetail(doc);
   }
 
+  applyFabVisibility(fabIsEnabled());
   docs.forEach(doc => {
     if (!doc) return;
     let scanPending = false;
@@ -13363,7 +13383,8 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
 
   function scheduleSync() {
     if (scheduled) return;
-    scheduled = pmmRuntimeResource(SELF).requestAnimationFrame ? pmmRuntimeResource(SELF).requestAnimationFrame(sync) : pmmRuntimeResource(SELF).setTimeout(sync, 16);
+    const view = pmmRuntimeResource(TOP);
+    scheduled = view.requestAnimationFrame ? view.requestAnimationFrame(sync) : view.setTimeout(sync, 16);
   }
 
   function installStyle(targetDocument) {
@@ -13430,8 +13451,7 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
     visibility:visible!important;pointer-events:auto!important;
   }
   html.pmm-mobile-toolbar-ready #pm-mobile-fab-standalone{display:none!important}
-  #preset-manager-floating-panel .floating-panel-root.pmm-floating-entry-disabled{display:none!important;visibility:hidden!important;pointer-events:none!important}
-  #preset-manager-floating-panel .floating-panel-root.pmm-floating-mobile{
+  #preset-manager-floating-panel .floating-panel-root.pmm-floating-mobile:not(.pmm-floating-entry-disabled){
     position:fixed!important;top:var(--pmm-mobile-floating-top,38vh)!important;bottom:auto!important;
     width:auto!important;max-width:calc(100vw - 4px)!important;height:auto!important;z-index:80!important;
     display:flex!important;align-items:flex-start!important;transition:none!important;transform:none!important;
@@ -13466,6 +13486,7 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
   #preset-manager-floating-panel .pmm-floating-mobile.pmm-floating-dragging>.panel-wrapper{opacity:.72!important}
   /* 平板的箭头热区稍宽，手机尺寸保持原样。 */
   #preset-manager-floating-panel .pmm-floating-mobile.pmm-floating-ipad>.edge-tab{width:24px!important}
+  #preset-manager-floating-panel .floating-panel-root.pmm-floating-entry-disabled{display:none!important;visibility:hidden!important;pointer-events:none!important}
   #preset-manager-floating-panel .pmm-floating-mobile.pmm-floating-ipad .panel-collapse{flex:0 0 30px!important;min-height:30px!important}
 @media screen and (max-width:768px){
   .pmm-preset-batch-overlay{align-items:flex-end;padding:10px}
@@ -13499,7 +13520,8 @@ html.pmm-dnd-compat-active #preset-manager-main-panel{user-select:none!important
     closeBatchDialog();
     for (const currentObserver of observers) pmmRuntimeResource(currentObserver).disconnect();
     observers = [];
-    if (scheduled) pmmRuntimeResource(SELF).cancelAnimationFrame ? pmmRuntimeResource(SELF).cancelAnimationFrame(scheduled) : pmmRuntimeResource(SELF).clearTimeout(scheduled);
+    const view = pmmRuntimeResource(TOP);
+    if (scheduled) view.cancelAnimationFrame ? view.cancelAnimationFrame(scheduled) : view.clearTimeout(scheduled);
     scheduled = 0;
     if (MEDIA?.removeEventListener) pmmRuntimeResource(MEDIA).removeEventListener('change', scheduleSync);
     else MEDIA?.removeListener?.(scheduleSync);
